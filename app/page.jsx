@@ -34,30 +34,12 @@ export default function Home() {
 
     initializeVapi();
 
-    // Cleanup on unmount
     return () => {
       if (call) {
-        endCallProperly();
+        call.stop(); // Cleanup
       }
     };
   }, []);
-
-  // Proper call termination function
-  const endCallProperly = async () => {
-    if (!vapi) return;
-    
-    try {
-      // Use Vapi's stop method directly
-      await vapi.stop();
-      console.log("✅ Call properly terminated");
-    } catch (error) {
-      console.error("❌ Error ending call:", error);
-    } finally {
-      setIsLoading(false);
-      setCallStatus("disconnected");
-      setCall(null);
-    }
-  };
 
   // Handle conversation completion
   const handleConversationCompleted = async (data) => {
@@ -65,8 +47,7 @@ export default function Home() {
     const { name, phone, date, time, topic } = data.metadata || {};
 
     if (!name || !date || !time) {
-      console.error("⚠️ Missing required data from AI Agent");
-      alert("We couldn't capture all your details. Please try again.");
+      alert("⚠️ Missing required details. Please try again.");
       return;
     }
 
@@ -77,45 +58,19 @@ export default function Home() {
         body: JSON.stringify({ name, phone, date, time, topic }),
       });
 
-      const result = await res.json();
-
       if (res.ok) {
         alert("✅ Appointment booked and added to Google Calendar!");
       } else {
-        console.error("❌ Backend error:", result.error);
-        alert("❌ Failed to book appointment: " + (result.error || "Unknown error"));
+        const result = await res.json();
+        alert("❌ Failed: " + (result.error || "Unknown error"));
       }
     } catch (err) {
-      console.error("❌ Error sending data to backend:", err);
-      alert("❌ Network error. Please check your connection.");
+      console.error("❌ Network error:", err);
+      alert("❌ Network error. Try again.");
     }
   };
 
-  const handleCallStarted = (data) => {
-    console.log("📞 Call started:", data);
-    setCallStatus("connected");
-  };
-
-  const handleCallEnded = (data) => {
-    console.log("📞 Call ended:", data);
-    setIsLoading(false);
-    setCallStatus("ended");
-    setCall(null);
-    
-    setTimeout(() => {
-      setCallStatus("disconnected");
-    }, 2000);
-  };
-
-  const handleCallError = (error) => {
-    console.error("❌ Call error:", error);
-    setIsLoading(false);
-    setCallStatus("disconnected");
-    setCall(null);
-    alert("❌ Call failed. Please try again.");
-  };
-
-  // Handle call start
+  // Start call
   const handleStartCall = async () => {
     if (!vapi) {
       alert("Please wait, initializing call system...");
@@ -123,61 +78,65 @@ export default function Home() {
     }
 
     if (!process.env.NEXT_PUBLIC_VAPI_AGENT_ID) {
-      alert("Configuration error. Please contact support.");
+      alert("Configuration error. Missing agent ID.");
       return;
     }
 
     setIsLoading(true);
     setCallStatus("connecting");
-    
+
     try {
-      console.log("🚀 Starting call with agent:", process.env.NEXT_PUBLIC_VAPI_AGENT_ID);
-      
-      // Start the call with proper event listeners
+      console.log("🚀 Starting call with:", process.env.NEXT_PUBLIC_VAPI_AGENT_ID);
+
       const newCall = await vapi.start(process.env.NEXT_PUBLIC_VAPI_AGENT_ID);
-      
-      if (!newCall) {
-        throw new Error("Failed to start call - no call object returned");
-      }
-      
+
+      if (!newCall) throw new Error("No call object returned");
+
       setCall(newCall);
 
-      // Set up event listeners using Vapi's global event system
-      vapi.on("call-started", handleCallStarted);
-      vapi.on("conversation-completed", handleConversationCompleted);
-      vapi.on("call-ended", handleCallEnded);
-      vapi.on("error", handleCallError);
+      // Attach event listeners to THIS call instance
+      newCall.on("call-started", () => {
+        console.log("📞 Call started");
+        setCallStatus("connected");
+        setIsLoading(false);
+      });
 
+      newCall.on("conversation-completed", handleConversationCompleted);
+
+      newCall.on("call-ended", () => {
+        console.log("📞 Call ended");
+        setCallStatus("ended");
+        setCall(null);
+        setTimeout(() => setCallStatus("disconnected"), 2000);
+      });
+
+      newCall.on("error", (error) => {
+        console.error("❌ Call error:", error);
+        setCallStatus("disconnected");
+        setCall(null);
+        setIsLoading(false);
+        alert("❌ Call failed. Try again.");
+      });
     } catch (error) {
       console.error("❌ Error starting call:", error);
       setIsLoading(false);
       setCallStatus("disconnected");
       setCall(null);
-      alert("❌ Failed to start call. Please try again.");
+      alert("❌ Failed to start call.");
     }
   };
 
-  // Handle call end - FIXED VERSION
+  // End call
   const handleEndCall = async () => {
-    if (!vapi) {
-      console.error("⚠️ Vapi not initialized");
+    if (!call) {
+      console.error("⚠️ No active call");
       return;
     }
 
     try {
       setCallStatus("ending");
-      
-      // Use Vapi's stop method instead of call.stop()
-      await vapi.stop();
-      
-      console.log("✅ Call ended successfully");
-      
-      // Clean up event listeners
-      vapi.off("call-started", handleCallStarted);
-      vapi.off("conversation-completed", handleConversationCompleted);
-      vapi.off("call-ended", handleCallEnded);
-      vapi.off("error", handleCallError);
-      
+      await call.stop(); // Stop THIS call
+      console.log("✅ Call stopped successfully");
     } catch (error) {
       console.error("❌ Error ending call:", error);
     } finally {
@@ -187,7 +146,7 @@ export default function Home() {
     }
   };
 
-  // Get status badge color
+  // UI helpers
   const getStatusColor = () => {
     switch (callStatus) {
       case "connected": return "bg-green-500";
@@ -198,7 +157,6 @@ export default function Home() {
     }
   };
 
-  // Get status text
   const getStatusText = () => {
     switch (callStatus) {
       case "connected": return "Connected to Agent";
@@ -253,21 +211,13 @@ export default function Home() {
                 Book consultations, get legal advice, and manage your case all in one secure platform designed for your legal needs.
               </p>
               <div className="flex flex-col sm:flex-row gap-4">
-                <Button
-                  asChild
-                  size="lg"
-                  className="bg-blue-600 text-white hover:bg-blue-700"
-                >
-                  <Link href="/onboarding">
-                    Find Your Lawyer <ArrowRight className="ml-2 h-4 w-4" />
-                  </Link>
-                </Button>
+                
               </div>
             </div>
 
             <div className="relative h-[400px] lg:h-[500px] rounded-xl overflow-hidden">
               <Image
-                src="/lawyer-hero.jpg"
+                src="/hero.png"
                 alt="Lawyer consultation"
                 fill
                 priority
@@ -304,54 +254,7 @@ export default function Home() {
                         <p className="text-muted-foreground">Tell us about your legal needs</p>
                       </div>
                     </div>
-                    
-                    <div className="flex items-center">
-                      <div className="bg-blue-900/20 p-3 rounded-full mr-4">
-                        <svg 
-                          className="h-8 w-8 text-blue-400" 
-                          fill="none" 
-                          stroke="currentColor" 
-                          viewBox="0 0 24 24" 
-                          xmlns="http://www.w3.org/2000/svg"
-                        >
-                          <path 
-                            strokeLinecap="round" 
-                            strokeLinejoin="round" 
-                            strokeWidth="2" 
-                            d="M17 8h2a2 2 0 012 2v6a2 2 0 01-2 2h-2v4l-4-4H9a1.994 1.994 0 01-1.414-.586m0 0L11 14h4a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2v4l.586-.586z"
-                          ></path>
-                        </svg>
-                      </div>
-                      <div>
-                        <h3 className="text-xl font-semibold text-white">We'll Communicate</h3>
-                        <p className="text-muted-foreground">Our team will contact you shortly</p>
-                      </div>
-                    </div>
-                    
-                    <div className="flex items-center">
-                      <div className="bg-blue-900/20 p-3 rounded-full mr-4">
-                        <svg 
-                          className="h-8 w-8 text-blue-400" 
-                          fill="none" 
-                          stroke="currentColor" 
-                          viewBox="0 0 24 24" 
-                          xmlns="http://www.w3.org2000/svg"
-                        >
-                          <path 
-                            strokeLinecap="round" 
-                            strokeLinejoin="round" 
-                            strokeWidth="2" 
-                            d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"
-                          ></path>
-                        </svg>
-                      </div>
-                      <div>
-                        <h3 className="text-xl font-semibold text-white">Get Matched</h3>
-                        <p className="text-muted-foreground">We'll find the right lawyer for you</p>
-                      </div>
-                    </div>
                   </div>
-                  
                   <div className="text-center">
                     <div className="bg-blue-900/10 p-8 rounded-2xl border border-blue-800/30">
                       <div className="bg-blue-900/20 p-4 rounded-full inline-flex items-center justify-center mb-6">
@@ -361,7 +264,7 @@ export default function Home() {
                       <p className="text-muted-foreground mb-6">
                         Speak directly with our legal concierge to discuss your requirements
                       </p>
-                      
+
                       {callStatus === "connected" ? (
                         <Button
                           onClick={handleEndCall}
