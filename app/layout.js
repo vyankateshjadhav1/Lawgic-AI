@@ -2,6 +2,7 @@ import {  Inter } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ui/theme-provider";
 import Header from "@/components/header";
+import { ClerkProvider } from "@clerk/nextjs";
 
 const inter = Inter({  subsets: ["latin"]});
 
@@ -11,14 +12,17 @@ export const metadata = {
 };
 
 export default function RootLayout({ children }) {
-  return (<html lang="en" suppressHydrationWarning>
+  return (
+        <ClerkProvider>
+
+    <html lang="en" suppressHydrationWarning>
       <body className={`${inter.className} `}>
          <ThemeProvider
             attribute="class"
             defaultTheme="dark"
             enableSystem
             disableTransitionOnChange
-          >
+            >
             {/* Header component */}
             <Header />
 
@@ -35,5 +39,6 @@ export default function RootLayout({ children }) {
        
       </body>
     </html>
+            </ClerkProvider>
   );
 }
